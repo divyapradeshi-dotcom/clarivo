@@ -1,0 +1,9 @@
+
+psycopg[binary]
+pandas
+python-dotenv
+sqlalchemy
+sqlglot
+fastapi
+uvicorn
+pydantic

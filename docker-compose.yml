@@ -1,0 +1,56 @@
+
+services:
+  db:
+    image: postgres:16
+    container_name: clarivo_postgres
+    restart: unless-stopped
+
+    environment:
+      POSTGRES_DB: clarivo
+      POSTGRES_USER: clarivo_user
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+
+    ports:
+      - "5432:5432"
+
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U clarivo_user -d clarivo"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  api:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: clarivo_api
+    restart: unless-stopped
+
+    depends_on:
+      db:
+        condition: service_healthy
+
+    environment:
+      APP_NAME: ${APP_NAME:-Clarivo}
+      POSTGRES_DB: ${POSTGRES_DB:-clarivo}
+      POSTGRES_HOST: db
+      POSTGRES_PORT: ${POSTGRES_PORT:-5432}
+      BUSINESS_DB_USER: ${BUSINESS_DB_USER:-app_readonly}
+      APP_READONLY_PASSWORD: ${APP_READONLY_PASSWORD}
+      APP_DB_USER: ${APP_DB_USER:-app_user}
+      APP_USER_PASSWORD: ${APP_USER_PASSWORD}
+
+    ports:
+      - "8000:8000"
+
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  postgres_data:
