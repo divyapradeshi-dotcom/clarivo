@@ -1,36 +1,66 @@
-Answers for Phase 10:
+# FOLLOW-UP QUESTIONS (Clarification Flow) for /ask
 
-1. Truncated 10.4. The intended steps are:
-   1) Receive the user message.
-   2) Load conversation state and context.
-   3) Run the Clarification Engine. If it needs more info, return type "clarification" and stop.
-   4) Otherwise use the rewritten standalone question to generate SQL (Phase 8).
-   5) Validate the SQL with the Phase 9 validator. Never skip this.
-   6) Execute with the read-only executor (timeout and row limit apply).
-   7) Format the result (10.1), choose chart/KPI (10.2), build the summary (10.3).
-   8) Save the generated SQL and a result preview in the conversation messages.
-   9) Return type "result". Any failure returns type "error" with a safe generic message; log full details server-side only.
-   Tests: end-to-end flow with mocked LLM for clear question, ambiguous question, validation failure, execution error, and empty result. No other sections are missing.
+## Behavior
+Before running any SQL, the assistant decides if the question is CLEAR or AMBIGUOUS.
 
-2. Extend the existing POST /api/conversations/{conversation_id}/messages and ConversationMessageResponse. Do not add a new route. The response has a "type" field with values "clarification", "result" or "error". Keep existing clarification responses backward compatible and keep existing tests passing.
+A question is AMBIGUOUS if any of these is missing or unclear:
+- Time period (e.g. "last month", "this year")
+- Metric (revenue, orders, users, growth %, conversion)
+- Grouping/breakdown (overall, by product, region, channel, user)
+- Which entity the user means (more than one table could match)
 
-3. Summary (10.3):
-   - Use the existing app.llm provider (GeminiProvider).
-   - Deterministic summary (no LLM) for: empty results, single-value results, and errors.
-   - Try Gemini for multi-row results. Use a short timeout. On any error, rate limit, or missing API key, fall back to the deterministic summary.
-   - Send Gemini only column names, row count, and at most 20 sample rows. Never send the full result set.
-   - Never include blocked/sensitive columns in what is sent.
-   - Numbers in the summary must come from the data, not be invented. Always list assumptions and defaults that were applied (for example, "no time filter, so all-time data").
+Examples that need follow-up: "Show me sales performance", "How are we doing?", "Show users", "Give me the report".
+Examples that are CLEAR: "Total revenue last 30 days by product", "How many new users signed up this week?"
 
-4. Visualization and limits (10.1 and 10.2):
-   - Use a generic frontend-agnostic schema, not a library format: chart_type (kpi, line, bar, table), title, x_field, y_fields, series, kpi {label, value, unit}. The frontend maps it to Recharts later.
-   - Use SQLExecutionResult from executor.py as-is. Do not change the executor.
-   - Keep the executor row cap. The response returns all rows up to that cap plus row_count and a truncated flag. Charts use at most 50 data points (top N by value for bar charts).
-   - Chart rules (deterministic code, no LLM):
-       * 1 row and 1 numeric column -> kpi
-       * date/time column + numeric column(s) -> line
-       * text/category column + numeric column with 20 or fewer categories -> bar
-       * anything else, or empty result -> table only
-   - Always include the table data too, whatever the chart type.
+If AMBIGUOUS: do NOT run SQL. Return a clarification response instead.
+If CLEAR: run SQL and answer directly.
+Ask at most 3 follow-up questions per turn, and only about what is actually missing. Never ask something the user already told me or that is in the chat history.
+If the user replies "any" / "just show me" / "default", use defaults (last 30 days, revenue, overall) and state them in the answer: "Showing last 30 days, overall revenue."
+After the user answers, combine the original question and the answers, then run SQL.
 
-Rules: do only Phase 10. Write tests for each rule above. Do not change earlier working code without telling me. Report exactly which tests you ran and which you could not run in the sandbox.
+## Backend response shape
+Add a `type` field to the /api/ask response:
+```json
+// Needs clarification
+{
+  "type": "clarification",
+  "message": "Happy to help! A few quick questions so I show the right data:",
+  "questions": [
+    {
+      "id": "period",
+      "label": "Which period?",
+      "options": ["Last 7 days", "Last 30 days", "This quarter", "This year"],
+      "multiple": false
+    },
+    {
+      "id": "metric",
+      "label": "What to measure?",
+      "options": ["Revenue", "Number of orders", "Growth %"],
+      "multiple": false
+    },
+    {
+      "id": "groupBy",
+      "label": "Break down by?",
+      "options": ["Overall", "Product", "Region", "Sales rep"],
+      "multiple": false
+    }
+  ]
+}
+
+// Clear question -> normal answer
+{ "type": "answer", "answer": "...", "sql": "...", "columns": [], "rows": [], "chart": null, "verified": true }
+```
+Request now also accepts: `{ "question": string, "conversationId": string, "clarificationAnswers"?: { "period": "...", "metric": "...", "groupBy": "..." } }`
+
+## LLM system prompt rule (backend)
+"First classify the user's question as CLEAR or AMBIGUOUS using the database schema.
+If AMBIGUOUS, return JSON of type 'clarification' with up to 3 questions and 2-5 options each, based only on columns/metrics that really exist in the schema. Do not offer options that the database cannot answer.
+If CLEAR, return the SQL. Never guess missing details silently."
+
+## Frontend UI
+- Render `type: "clarification"` as an assistant `Card` with the message, then each question as a label + a row of selectable chips (shadcn `ToggleGroup` or `Button variant="outline"`).
+- Add a "Show results" `Button`, disabled until every question has an answer, plus a "Skip, use defaults" link.
+- Clicking "Show results" sends the original question + `clarificationAnswers`, then renders the normal answer card.
+- Selected choices appear as a user bubble, e.g. "Last 30 days · Revenue · Product".
+- Keep the clarification card in chat history, read-only after it's answered.
+- Also support free-text: the user can ignore the chips and just type their answer.

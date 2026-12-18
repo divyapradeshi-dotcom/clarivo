@@ -10,6 +10,7 @@ from sqlalchemy import create_engine, event
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from app.auth import ClerkUser, get_current_user
 from app.clarification.clarification_service import (
     ClarificationService,
     InMemoryClarificationSessionStore,
@@ -268,8 +269,15 @@ def api_client(sqlite_session_factory, conv_service: ConversationService):
 
     app.dependency_overrides[get_app_db] = _override_db
     app.dependency_overrides[get_conversation_service] = lambda: conv_service
-    yield TestClient(app)
-    app.dependency_overrides.clear()
+    app.dependency_overrides[get_current_user] = lambda: ClerkUser(
+        user_id=uuid.UUID("00000000-0000-4000-8000-000000000002"),
+        clerk_user_id="user_conversation_test",
+        role="Member",
+    )
+    try:
+        yield TestClient(app)
+    finally:
+        app.dependency_overrides.clear()
 
 
 # ---------------------------------------------------------------------------
@@ -589,37 +597,41 @@ def test_simultaneous_requests_prevented(
 def test_cross_conversation_isolation_and_ownership(
     api_client: TestClient,
 ) -> None:
-    user_a = str(uuid.uuid4())
-    user_b = str(uuid.uuid4())
+    user_a = uuid.uuid4()
+    user_b = uuid.uuid4()
 
+    def _as_user(user_id: uuid.UUID) -> None:
+        app.dependency_overrides[get_current_user] = lambda: ClerkUser(
+            user_id=user_id,
+            clerk_user_id=f"user_{user_id}",
+            role="Member",
+        )
+
+    _as_user(user_a)
     c1 = api_client.post(
         "/api/conversations",
-        headers={"X-User-Id": user_a},
-        json={"title": "User A Conv"},
+        json={"title": "User A Conv", "user_id": str(uuid.uuid4())},
     ).json()["conversation_id"]
+    _as_user(user_b)
     c2 = api_client.post(
         "/api/conversations",
-        headers={"X-User-Id": user_b},
         json={"title": "User B Conv"},
     ).json()["conversation_id"]
 
+    _as_user(user_a)
     api_client.post(
         f"/api/conversations/{c1}/messages",
-        headers={"X-User-Id": user_a},
         json={"message": "Show total revenue for 2026"},
     )
 
     # User B cannot access User A's conversation
-    forbidden = api_client.get(
-        f"/api/conversations/{c1}",
-        headers={"X-User-Id": user_b},
-    )
+    _as_user(user_b)
+    forbidden = api_client.get(f"/api/conversations/{c1}")
     assert forbidden.status_code == 403
 
     # Conversation 2 has no leaked slots from Conversation 1
     c2_state = api_client.get(
         f"/api/conversations/{c2}/state",
-        headers={"X-User-Id": user_b},
     ).json()
     assert c2_state["resolved_slots"] == {}
 

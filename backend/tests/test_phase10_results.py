@@ -11,6 +11,7 @@ from sqlalchemy import create_engine, event
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from app.auth import ClerkUser
 from app.clarification.clarification_service import (
     ClarificationService,
     InMemoryClarificationSessionStore,
@@ -48,6 +49,12 @@ from app.schemas.sql_models import (
 )
 from app.sql.executor import SQLExecutionTimeoutError
 from app.sql.generator_service import SQLGeneratorService
+
+_TEST_USER = ClerkUser(
+    user_id=uuid.UUID("00000000-0000-4000-8000-000000000010"),
+    clerk_user_id="user_phase10_test",
+    role="Member",
+)
 
 
 # ---------------------------------------------------------------------------
@@ -634,7 +641,7 @@ def test_e2e_messages_clear_question_returns_result_and_persists_preview(sqlite_
         conversation_id=conv.conversation_id,
         payload=ConversationMessageRequest(message="Show total revenue for 2026"),
         db=sqlite_db,
-        user_id=None,
+        user=_TEST_USER,
         service=service,
     )
 
@@ -678,7 +685,7 @@ def test_e2e_messages_ambiguous_question_stops_at_clarification(sqlite_db: Sessi
         conversation_id=conv.conversation_id,
         payload=ConversationMessageRequest(message="Show performance by city"),
         db=sqlite_db,
-        user_id=None,
+        user=_TEST_USER,
         service=service,
     )
 
@@ -704,7 +711,7 @@ def test_e2e_messages_validation_failure_returns_safe_error(sqlite_db: Session) 
         conversation_id=conv.conversation_id,
         payload=ConversationMessageRequest(message="Show total revenue for 2026"),
         db=sqlite_db,
-        user_id=None,
+        user=_TEST_USER,
         service=service,
     )
 
@@ -728,7 +735,7 @@ def test_e2e_messages_execution_error_returns_safe_error(sqlite_db: Session) -> 
         conversation_id=conv.conversation_id,
         payload=ConversationMessageRequest(message="Show total revenue for 2026"),
         db=sqlite_db,
-        user_id=None,
+        user=_TEST_USER,
         service=service,
     )
 
@@ -756,7 +763,7 @@ def test_e2e_messages_empty_result_returns_table_and_deterministic_summary(sqlit
         conversation_id=conv.conversation_id,
         payload=ConversationMessageRequest(message="Show total revenue for 2026"),
         db=sqlite_db,
-        user_id=None,
+        user=_TEST_USER,
         service=service,
     )
 

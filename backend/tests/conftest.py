@@ -1,4 +1,5 @@
 import sys
+import uuid
 from collections.abc import Generator
 from pathlib import Path
 
@@ -11,16 +12,28 @@ BACKEND_DIR = Path(__file__).resolve().parents[1]
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
+from app.auth import ClerkUser, get_current_user  # noqa: E402
 from app.database.app_db import get_app_db  # noqa: E402
 from app.database.business_db import get_business_db  # noqa: E402
 from app.main import app  # noqa: E402
 
+TEST_USER = ClerkUser(
+    user_id=uuid.UUID("00000000-0000-4000-8000-000000000001"),
+    clerk_user_id="user_test_default",
+    role="Member",
+    session_id="session_test_default",
+)
+
 
 @pytest.fixture
 def client() -> Generator[TestClient, None, None]:
-    """Provide a FastAPI TestClient with lifespan startup/shutdown."""
-    with TestClient(app) as test_client:
-        yield test_client
+    """Provide an authenticated FastAPI TestClient with lifespan startup/shutdown."""
+    app.dependency_overrides[get_current_user] = lambda: TEST_USER
+    try:
+        with TestClient(app) as test_client:
+            yield test_client
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)
 
 
 @pytest.fixture

@@ -1,3 +1,5 @@
+import { getApiAuthToken, handleApiUnauthorized } from '../lib/api-auth'
+
 const DEFAULT_BASE_URL = 'http://localhost:8000'
 const REQUEST_TIMEOUT_MS = 120000
 
@@ -21,6 +23,12 @@ export function getApiBaseUrl() {
 }
 
 function messageForStatus(status) {
+  if (status === 401) {
+    return 'Your session is not recognized. Please sign in again.'
+  }
+  if (status === 403) {
+    return 'You do not have permission to perform this action.'
+  }
   if (status === 404) {
     return 'This conversation could not be found. It may have been removed from the server.'
   }
@@ -47,6 +55,8 @@ async function request(path, { method = 'GET', body } = {}) {
   try {
     const headers = { Accept: 'application/json' }
     if (body !== undefined) headers['Content-Type'] = 'application/json'
+    const token = await getApiAuthToken()
+    if (token) headers.Authorization = `Bearer ${token}`
 
     response = await fetch(`${getApiBaseUrl()}${path}`, {
       method,
@@ -72,6 +82,9 @@ async function request(path, { method = 'GET', body } = {}) {
       await response.text()
     } catch {
       // ignore
+    }
+    if (response.status === 401) {
+      handleApiUnauthorized()
     }
     throw new ApiError(messageForStatus(response.status), {
       kind: 'http',

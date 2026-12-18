@@ -12,6 +12,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from app.auth import ClerkUser
 from app.database.models import AppBase
 from app.conversation.conversation_service import ConversationService
 from app.intent.analyzer import IntentAnalyzer
@@ -38,6 +39,12 @@ from app.sql.few_shot import select_relevant_few_shot_examples
 from app.sql.generator_service import SQLGenerationFailedError, SQLGeneratorService
 from app.sql.prompts import build_sql_generation_prompt
 from app.sql.validator import SQLResponseValidator, SQLValidationError
+
+_TEST_USER = ClerkUser(
+    user_id=uuid.UUID("00000000-0000-4000-8000-000000000011"),
+    clerk_user_id="user_sql_generation_test",
+    role="Member",
+)
 
 
 def _sample_schema() -> DatabaseSchema:
@@ -514,7 +521,7 @@ def test_api_sql_generate_endpoint():
     )
 
     payload = SQLGenerateRequest(question="Show 5 merchants")
-    result = generate_sql(payload=payload, db=None, user_id=None, service=mock_service)  # type: ignore[arg-type]
+    result = generate_sql(payload=payload, db=None, user=_TEST_USER, service=mock_service)  # type: ignore[arg-type]
     assert result.sql == expected.sql
     assert result.requires_clarification is False
 
@@ -529,5 +536,5 @@ def test_api_sql_generate_endpoint():
         intent_analyzer=_make_intent_analyzer("sql_query"),
     )
     with pytest.raises(HTTPException) as exc_info:
-        generate_sql(payload=payload, db=None, user_id=None, service=timeout_service)  # type: ignore[arg-type]
+        generate_sql(payload=payload, db=None, user=_TEST_USER, service=timeout_service)  # type: ignore[arg-type]
     assert exc_info.value.status_code == 504

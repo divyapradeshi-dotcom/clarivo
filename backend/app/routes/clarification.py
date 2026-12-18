@@ -1,5 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 
+from app.auth import get_current_user
 from app.clarification.clarification_service import (
     ClarificationService,
     ClarificationSessionNotFoundError,
@@ -23,7 +24,11 @@ from app.schemas.clarification_models import (
 )
 from app.services.schema_extractor import SchemaExtractionError, SchemaNotFoundError
 
-router = APIRouter(prefix="/api/clarification", tags=["clarification"])
+router = APIRouter(
+    prefix="/api/clarification",
+    tags=["clarification"],
+    dependencies=[Depends(get_current_user)],
+)
 
 
 def get_clarification_session_store(request: Request) -> InMemoryClarificationSessionStore:

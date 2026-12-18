@@ -118,6 +118,7 @@ class ClarificationService:
         schema_name: str = "public",
         session_id: str | None = None,
         business_definitions: dict[str, BusinessDefinition] | None = None,
+        conversation_history: list[dict[str, str]] | None = None,
     ) -> ClarificationAnalyzeResponse:
         """Analyze a user question and decide whether clarification is required."""
         if not isinstance(question, str) or not question.strip():
@@ -191,6 +192,7 @@ class ClarificationService:
             semantic_context=semantic_context,
             business_config=self._semantic_layer.business_config,
             session_context=existing_context,
+            conversation_history=conversation_history,
         )
         llm_assessment = provider.generate_structured_output(
             system_prompt=SEMANTIC_ASSESSMENT_SYSTEM_PROMPT,

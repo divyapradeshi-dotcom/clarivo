@@ -7,6 +7,7 @@ import {
   resolveClarifications,
   sendMessage,
 } from './client'
+import { configureApiAuth } from '../lib/api-auth'
 
 function jsonResponse(body, { status = 200 } = {}) {
   return {
@@ -19,10 +20,12 @@ function jsonResponse(body, { status = 200 } = {}) {
 
 describe('API client', () => {
   beforeEach(() => {
+    configureApiAuth({ getToken: null, onUnauthorized: null })
     vi.stubGlobal('fetch', vi.fn())
   })
 
   afterEach(() => {
+    configureApiAuth({ getToken: null, onUnauthorized: null })
     vi.unstubAllGlobals()
     vi.unstubAllEnvs()
     vi.restoreAllMocks()
@@ -124,5 +127,30 @@ describe('API client', () => {
     expect(error.status).toBe(404)
     expect(error.message).toMatch(/could not be found/)
     expect(error.message).not.toContain('Conversation not found')
+  })
+
+  it('adds the verified Clerk bearer token to every request', async () => {
+    configureApiAuth({ getToken: async () => 'clerk-session-token' })
+    fetch.mockResolvedValue(jsonResponse({ conversation_id: 'conv-1', messages: [] }))
+
+    await getConversationHistory('conv-1')
+
+    const [, options] = fetch.mock.calls[0]
+    expect(options.headers.Authorization).toBe('Bearer clerk-session-token')
+    expect(options.headers).not.toHaveProperty('X-User-Id')
+    expect(options.headers).not.toHaveProperty('X-User-Role')
+  })
+
+  it('signs the user out when the backend rejects the session with 401', async () => {
+    const onUnauthorized = vi.fn()
+    configureApiAuth({ getToken: async () => 'expired-token', onUnauthorized })
+    fetch.mockResolvedValue(jsonResponse({ detail: 'Session invalid' }, { status: 401 }))
+
+    const error = await getConversationHistory('conv-1').catch((caught) => caught)
+
+    expect(error).toBeInstanceOf(ApiError)
+    expect(error.status).toBe(401)
+    expect(error.message).toMatch(/session is not recognized/)
+    expect(onUnauthorized).toHaveBeenCalledTimes(1)
   })
 })

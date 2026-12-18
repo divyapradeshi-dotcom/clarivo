@@ -1,5 +1,6 @@
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 
+from app.auth import get_current_user
 from app.schemas.schema_models import (
     DatabaseSchema,
     FormattedSchemaResponse,
@@ -8,7 +9,11 @@ from app.schemas.schema_models import (
 from app.services.schema_cache import schema_cache
 from app.services.schema_extractor import SchemaExtractionError, SchemaNotFoundError
 
-router = APIRouter(prefix="/api/schema", tags=["schema"])
+router = APIRouter(
+    prefix="/api/schema",
+    tags=["schema"],
+    dependencies=[Depends(get_current_user)],
+)
 
 
 @router.get("", response_model=DatabaseSchema)

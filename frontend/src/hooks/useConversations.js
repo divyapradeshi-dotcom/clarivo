@@ -1,6 +1,11 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useUser } from '@clerk/react'
 
-const STORAGE_KEY = 'clarivo.conversations.v1'
+const STORAGE_KEY_PREFIX = 'clarivo.conversations.v1'
+
+function storageKeyFor(userId) {
+  return `${STORAGE_KEY_PREFIX}.${userId}`
+}
 
 function sanitizeList(list) {
   if (!Array.isArray(list)) return []
@@ -23,9 +28,10 @@ function sanitizeList(list) {
   return clean
 }
 
-function readStoredConversations() {
+function readStoredConversations(userId) {
+  if (!userId) return []
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY)
+    const raw = window.localStorage.getItem(storageKeyFor(userId))
     if (!raw) return []
     return sanitizeList(JSON.parse(raw))
   } catch {
@@ -39,53 +45,84 @@ function sortByRecent(list) {
 
 /**
  * The backend has no "list conversations" endpoint yet, so the sidebar keeps a small
- * local registry (id + title + timestamps) in localStorage. History itself is always
- * loaded from GET /api/conversations/{id}.
+ * per-user local registry (id + title + timestamps) in localStorage. History itself is
+ * always loaded from GET /api/conversations/{id}.
  */
 export function useConversations() {
-  const [conversations, setConversations] = useState(readStoredConversations)
+  const { user } = useUser()
+  const userId = user?.id ?? null
+  const userKey = userId ?? ''
+
+  const [conversationsByUser, setConversationsByUser] = useState(() => ({
+    [userKey]: readStoredConversations(userId),
+  }))
+
+  const conversations = useMemo(
+    () => conversationsByUser[userKey] ?? readStoredConversations(userId),
+    [conversationsByUser, userKey, userId],
+  )
 
   useEffect(() => {
+    if (!userId || !conversationsByUser[userKey]) return
     try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(conversations))
+      window.localStorage.setItem(
+        storageKeyFor(userId),
+        JSON.stringify(conversationsByUser[userKey]),
+      )
     } catch {
       // Storage may be unavailable (private mode / quota); the list then lives for this session only.
     }
-  }, [conversations])
+  }, [conversationsByUser, userKey, userId])
 
-  const rememberConversation = useCallback((entry) => {
-    if (!entry || typeof entry.id !== 'string' || !entry.id) return
-    setConversations((prev) => {
+  const rememberConversation = useCallback(
+    (entry) => {
+      if (!entry || typeof entry.id !== 'string' || !entry.id) return
+      setConversationsByUser((previous) => {
+        const current = previous[userKey] ?? readStoredConversations(userId)
+        const now = new Date().toISOString()
+        const existing = current.find((conversation) => conversation.id === entry.id)
+        const next = existing
+          ? {
+              ...existing,
+              ...(entry.title ? { title: entry.title } : {}),
+              ...(entry.updatedAt ? { updatedAt: entry.updatedAt } : {}),
+            }
+          : {
+              id: entry.id,
+              title: entry.title || 'Untitled conversation',
+              createdAt: entry.createdAt || now,
+              updatedAt: entry.updatedAt || now,
+            }
+        const rest = current.filter((conversation) => conversation.id !== entry.id)
+        return {
+          ...previous,
+          [userKey]: sortByRecent([next, ...rest]),
+        }
+      })
+    },
+    [userKey, userId],
+  )
+
+  const touchConversation = useCallback(
+    (id) => {
       const now = new Date().toISOString()
-      const existing = prev.find((conversation) => conversation.id === entry.id)
-      const next = existing
-        ? {
-            ...existing,
-            ...(entry.title ? { title: entry.title } : {}),
-            ...(entry.updatedAt ? { updatedAt: entry.updatedAt } : {}),
-          }
-        : {
-            id: entry.id,
-            title: entry.title || 'Untitled conversation',
-            createdAt: entry.createdAt || now,
-            updatedAt: entry.updatedAt || now,
-          }
-      const rest = prev.filter((conversation) => conversation.id !== entry.id)
-      return sortByRecent([next, ...rest])
-    })
-  }, [])
-
-  const touchConversation = useCallback((id) => {
-    const now = new Date().toISOString()
-    setConversations((prev) => {
-      if (!prev.some((conversation) => conversation.id === id)) return prev
-      return sortByRecent(
-        prev.map((conversation) =>
-          conversation.id === id ? { ...conversation, updatedAt: now } : conversation,
-        ),
-      )
-    })
-  }, [])
+      setConversationsByUser((previous) => {
+        const current = previous[userKey] ?? readStoredConversations(userId)
+        if (!current.some((conversation) => conversation.id === id)) {
+          return previous
+        }
+        return {
+          ...previous,
+          [userKey]: sortByRecent(
+            current.map((conversation) =>
+              conversation.id === id ? { ...conversation, updatedAt: now } : conversation,
+            ),
+          ),
+        }
+      })
+    },
+    [userKey, userId],
+  )
 
   return { conversations, rememberConversation, touchConversation }
 }

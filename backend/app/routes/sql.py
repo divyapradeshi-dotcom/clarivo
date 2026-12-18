@@ -1,10 +1,12 @@
 from __future__ import annotations
 
-import uuid
-
-from fastapi import APIRouter, Depends, Header, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
+from app.ask.permissions import allowed_tables_for_role
+from app.ask.schema_context import build_ask_schema
+from app.auth import ClerkUser, get_current_user
+from app.config import get_settings
 from app.conversation.conversation_service import ConversationAccessDeniedError
 from app.conversation.state_machine import ConversationNotFoundError
 from app.database.app_db import get_app_db
@@ -15,6 +17,7 @@ from app.llm.exceptions import (
     LLMRateLimitError,
     LLMTimeoutError,
 )
+from app.schemas.schema_models import DatabaseSchema
 from app.schemas.sql_models import (
     SQLExecuteRequest,
     SQLExecutionResult,
@@ -23,7 +26,9 @@ from app.schemas.sql_models import (
     SQLValidateRequest,
     SQLValidationResult,
 )
+from app.services.schema_cache import schema_cache
 from app.services.schema_extractor import SchemaExtractionError, SchemaNotFoundError
+from app.sql.allowlist import AllowlistPolicy, SQLAllowlist
 from app.sql.date_resolver import InvalidDateExpressionError
 from app.sql.executor import (
     SecureSQLExecutor,
@@ -38,32 +43,61 @@ from app.sql.generator_service import (
     SQLGeneratorService,
 )
 
-router = APIRouter(prefix="/api/sql", tags=["sql"])
+router = APIRouter(
+    prefix="/api/sql",
+    tags=["sql"],
+    dependencies=[Depends(get_current_user)],
+)
 
 
-def get_sql_generator_service() -> SQLGeneratorService:
-    """FastAPI dependency returning a SQLGeneratorService instance."""
-    return SQLGeneratorService()
-
-
-def get_sql_executor() -> SecureSQLExecutor:
-    """FastAPI dependency returning a SecureSQLExecutor instance."""
-    return SecureSQLExecutor()
-
-
-def get_optional_user_id(
-    x_user_id: str | None = Header(default=None, alias="X-User-Id"),
-) -> uuid.UUID | None:
-    """Parse optional X-User-Id header as UUID when provided."""
-    if x_user_id is None or not x_user_id.strip():
-        return None
-    try:
-        return uuid.UUID(x_user_id.strip())
-    except ValueError as exc:
+def _role_tables_or_403(role: str) -> list[str]:
+    allowed_tables = allowed_tables_for_role(role)
+    if not allowed_tables:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="X-User-Id header must be a valid UUID.",
-        ) from exc
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Your role is not permitted to query any tables.",
+        )
+    return allowed_tables
+
+
+def get_sql_generator_service(
+    user: ClerkUser = Depends(get_current_user),
+) -> SQLGeneratorService:
+    """FastAPI dependency returning a role-scoped SQLGeneratorService instance."""
+    allowed_tables = _role_tables_or_403(user.role)
+    hidden_columns = list(get_settings().ASK_HIDDEN_COLUMNS)
+
+    def _schema_provider(schema_name: str) -> DatabaseSchema:
+        raw_schema = schema_cache.get_schema(schema_name=schema_name)
+        return build_ask_schema(
+            raw_schema,
+            allowed_tables=allowed_tables,
+            hidden_columns=hidden_columns,
+        )
+
+    return SQLGeneratorService(schema_provider=_schema_provider)
+
+
+def get_sql_executor(user: ClerkUser = Depends(get_current_user)) -> SecureSQLExecutor:
+    """FastAPI dependency returning a role-scoped SecureSQLExecutor instance."""
+    allowed_tables = {
+        table.strip().lower() for table in _role_tables_or_403(user.role)
+    }
+    settings = get_settings()
+    allowed_schemas = frozenset(
+        schema.strip().lower() for schema in settings.SQL_ALLOWED_SCHEMAS if schema.strip()
+    ) or frozenset({"public"})
+
+    def _allowlist_provider(schema_name: str) -> SQLAllowlist:
+        normalized = schema_name.strip().lower()
+        schema = schema_cache.get_schema(schema_name=normalized)
+        policy = AllowlistPolicy(
+            allowed_schemas=allowed_schemas,
+            allowed_tables={normalized: frozenset(allowed_tables)},
+        )
+        return SQLAllowlist.from_database_schema(schema, policy=policy)
+
+    return SecureSQLExecutor(allowlist_provider=_allowlist_provider)
 
 
 def _map_sql_exception(exc: Exception) -> HTTPException:
@@ -117,7 +151,7 @@ def _map_sql_exception(exc: Exception) -> HTTPException:
 def generate_sql(
     payload: SQLGenerateRequest,
     db: Session = Depends(get_app_db),
-    user_id: uuid.UUID | None = Depends(get_optional_user_id),
+    user: ClerkUser = Depends(get_current_user),
     service: SQLGeneratorService = Depends(get_sql_generator_service),
 ) -> SQLGenerationResponse:
     """Generate a validated, read-only PostgreSQL SQL query without executing it."""
@@ -127,7 +161,7 @@ def generate_sql(
             schema_name=payload.schema_name,
             conversation_id=payload.conversation_id,
             db=db if payload.conversation_id is not None else None,
-            user_id=user_id,
+            user_id=user.user_id,
         )
     except (
         EmptySQLQuestionError,

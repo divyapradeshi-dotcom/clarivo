@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ast
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -13,6 +14,7 @@ from sqlalchemy import create_engine, event
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from app.auth import ClerkUser
 from app.clarification.clarification_service import (
     ClarificationService,
     InMemoryClarificationSessionStore,
@@ -51,6 +53,12 @@ from app.schemas.intent_models import IntentAnalysis, IntentAnalyzeRequest
 from app.schemas.schema_models import ColumnInfo, DatabaseSchema, TableInfo
 from app.services.schema_cache import SchemaCache
 from app.services.schema_formatter import format_schema_for_llm
+
+_TEST_USER = ClerkUser(
+    user_id=uuid.UUID("00000000-0000-4000-8000-000000000012"),
+    clerk_user_id="user_llm_independence_test",
+    role="Member",
+)
 
 
 class _MockLLMProvider(LLMProvider):
@@ -320,6 +328,7 @@ def test_route_handlers_map_gemini_errors_gracefully(
             conv.conversation_id,
             ConversationMessageRequest(message="Count orders"),
             db=sqlite_db,
+            user=_TEST_USER,
             service=conv_service,
         )
     assert conv_exc.value.status_code == expected_status
@@ -331,6 +340,7 @@ def test_route_handlers_map_gemini_errors_gracefully(
                 answers=[ClarificationAnswer(question_id="metric", selected_option="Count")]
             ),
             db=sqlite_db,
+            user=_TEST_USER,
             service=conv_service,
         )
     assert resolve_exc.value.status_code == expected_status

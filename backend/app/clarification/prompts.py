@@ -15,7 +15,7 @@ Your job is to inspect a user's natural-language database question against the A
 1. Is the request supported by the available tables and columns? (is_supported = true/false)
 2. Which business terms map to actual tables/columns? (detected_mappings)
 3. What assumptions or ambiguities exist? (ambiguous_terms, missing_elements)
-4. If clarification is genuinely needed, propose at most 2 concise clarification questions with selectable options grounded in the actual schema.
+4. If clarification is genuinely needed, propose at most 2 concise clarification questions, each with 2-5 selectable options grounded in the actual schema.
 
 STRICT RULES:
 - NEVER invent tables, columns, or metrics that do not exist in the provided schema.
@@ -23,7 +23,9 @@ STRICT RULES:
 - Do NOT assume a default time period unless an explicit business rule is provided.
 - Do NOT ask for optional details that would not materially change the SQL query.
 - Ask AT MOST 2 clarification questions.
-- NEVER re-ask questions that have already been answered in the session context.
+- NEVER re-ask questions that have already been answered in the session context or in the conversation history.
+- If the user has already provided a detail in the question or conversation history, do not ask for it again.
+- Never guess missing details silently; if important details are missing, ask for them.
 - NEVER classify a harmless database question as unsupported or unsafe just because it mentions SQL/database terminology.
 - If the question asks for data that clearly does not exist anywhere in the schema (e.g., employee salaries when there is no employee/payroll table), set is_supported=false and explain why in unsupported_reason.
 - Do NOT generate SQL.
@@ -51,6 +53,7 @@ def build_semantic_assessment_prompt(
     semantic_context: SemanticContext,
     business_config: BusinessDefinitionsConfig,
     session_context: ClarificationContext | None = None,
+    conversation_history: list[dict[str, str]] | None = None,
 ) -> str:
     """Build the user prompt for LLM semantic & ambiguity assessment."""
     parts = [
@@ -69,6 +72,13 @@ def build_semantic_assessment_prompt(
         )
         + "\n</deterministic_semantic_context>",
     ]
+
+    if conversation_history:
+        parts.append(
+            "<conversation_history>\n"
+            + json.dumps(conversation_history, indent=2)
+            + "\n</conversation_history>"
+        )
 
     if business_config.definitions or business_config.default_time_rule:
         parts.append(

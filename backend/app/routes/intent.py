@@ -1,5 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException, status
 
+from app.auth import get_current_user
 from app.intent.analyzer import EmptyIntentInputError, IntentAnalyzer
 from app.llm.exceptions import (
     LLMAuthenticationError,
@@ -12,7 +13,11 @@ from app.llm.exceptions import (
 )
 from app.schemas.intent_models import IntentAnalysis, IntentAnalyzeRequest
 
-router = APIRouter(prefix="/api/intent", tags=["intent"])
+router = APIRouter(
+    prefix="/api/intent",
+    tags=["intent"],
+    dependencies=[Depends(get_current_user)],
+)
 
 
 def get_intent_analyzer() -> IntentAnalyzer:
