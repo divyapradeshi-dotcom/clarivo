@@ -33,7 +33,12 @@ app = FastAPI(
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[settings.FRONTEND_ORIGIN],
+    allow_origins=list(dict.fromkeys([
+        settings.FRONTEND_ORIGIN,
+        "https://frontend-nine-rose-42.vercel.app",
+        "http://localhost:3000",
+        "http://localhost:5173",
+    ])),
     allow_credentials=False,
     allow_methods=["GET", "POST", "OPTIONS"],
     allow_headers=["Content-Type", "Authorization"],

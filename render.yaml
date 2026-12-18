@@ -1,0 +1,35 @@
+services:
+  - type: web
+    name: clarivo-api
+    runtime: python
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    envVars:
+      - key: APP_NAME
+        value: Clarivo
+      - key: FRONTEND_ORIGIN
+        value: https://frontend-nine-rose-42.vercel.app
+      - key: CLERK_AUTHORIZED_PARTIES
+        value: https://frontend-nine-rose-42.vercel.app
+      - key: CLERK_SECRET_KEY
+        sync: false
+      - key: CLERK_JWT_KEY
+        sync: false
+      - key: POSTGRES_DB
+        sync: false
+      - key: POSTGRES_HOST
+        sync: false
+      - key: POSTGRES_PORT
+        sync: false
+      - key: BUSINESS_DB_USER
+        sync: false
+      - key: APP_READONLY_PASSWORD
+        sync: false
+      - key: APP_DB_USER
+        sync: false
+      - key: APP_USER_PASSWORD
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
